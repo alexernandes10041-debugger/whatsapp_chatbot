@@ -3,13 +3,12 @@
 from typing import Any, TYPE_CHECKING
 
 import requests
-import requests_toolbelt
 
 import pywa
-from pywa.errors import WhatsAppError
+from .errors import WhatsAppError
 
 if TYPE_CHECKING:
-    from pywa import WhatsApp
+    from .client import WhatsApp
 
 
 class WhatsAppCloudApi:
@@ -30,11 +29,12 @@ class WhatsAppCloudApi:
             )
         self._session = session
         self._base_url = f"{base_url}/v{api_version}"
-        self._session.headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {token}",
-            "User-Agent": f"PyWa/{pywa.__version__}",
-        }
+        self._session.headers.update(
+            {
+                "Authorization": f"Bearer {token}",
+                "User-Agent": f"PyWa/{pywa.__version__}",
+            }
+        )
 
     def __str__(self) -> str:
         return f"WhatsAppCloudApi(phone_id={self.phone_id!r})"
@@ -250,20 +250,11 @@ class WhatsAppCloudApi:
         Returns:
             A dict with the ID of the uploaded media file.
         """
-        headers = self._session.headers.copy()
-        form_data = requests_toolbelt.MultipartEncoder(
-            {
-                "file": (filename, media, mime_type),
-                "messaging_product": "whatsapp",
-                "type": mime_type,
-            }
-        )
-        headers["Content-Type"] = form_data.content_type
         return self._make_request(
             method="POST",
             endpoint=f"/{self.phone_id}/media",
-            headers=headers,
-            data=form_data,
+            files=[("file", (filename, media, mime_type))],
+            data={"messaging_product": "whatsapp"},
         )
 
     def get_media_url(self, media_id: str) -> dict:
@@ -770,21 +761,15 @@ class WhatsAppCloudApi:
               ]
             }
         """
-        form_data = requests_toolbelt.MultipartEncoder(
-            {
-                "file": ("flow.json", flow_json, "application/json"),
-                "name": "flow.json",
-                "asset_type": "FLOW_JSON",
-                "messaging_product": "whatsapp",
-            }
-        )
-        headers = self._session.headers.copy()
-        headers["Content-Type"] = form_data.content_type
         return self._make_request(
             method="POST",
             endpoint=f"/{flow_id}/assets",
-            headers=headers,
-            data=form_data,
+            files=[("file", ("flow.json", flow_json, "application/json"))],
+            data={
+                "name": "flow.json",
+                "asset_type": "FLOW_JSON",
+                "messaging_product": "whatsapp",
+            },
         )
 
     def publish_flow(

@@ -9,6 +9,7 @@ import dataclasses
 import functools
 import hashlib
 import json
+import logging
 import mimetypes
 import os
 import pathlib
@@ -18,10 +19,10 @@ from typing import BinaryIO, Iterable, Literal, Any, Callable
 
 import requests
 
-from pywa import utils
-from pywa.api import WhatsAppCloudApi
-from pywa.handlers import Handler, HandlerDecorators, FlowRequestHandler  # noqa
-from pywa.types import (
+from . import utils
+from .api import WhatsAppCloudApi
+from .handlers import Handler, HandlerDecorators, FlowRequestHandler  # noqa
+from .types import (
     BusinessProfile,
     Button,
     ButtonUrl,
@@ -42,20 +43,25 @@ from pywa.types import (
     Command,
     ChatOpened,
 )
-from pywa.types.callback import CallbackDataT, CallbackData
-from pywa.types.flows import (
+from .types.callback import CallbackDataT, CallbackData
+from .types.flows import (
     FlowCategory,
     FlowJSON,
     FlowDetails,
     FlowValidationError,
     FlowAsset,
 )
-from pywa.types.others import InteractiveType
-from pywa.utils import FastAPI, Flask
-from pywa.server import Server
+from .types.others import InteractiveType
+from .utils import FastAPI, Flask
+from .server import Server
 
 _MISSING: object | None = object()
 """A sentinel value to indicate a missing value to distinguish from ``None``."""
+
+_DEFAULT_WORKERS = min(32, (os.cpu_count() or 0) + 4)
+"""The default number of workers to use for handling incoming updates."""
+
+_logger = logging.getLogger(__name__)
 
 
 class WhatsApp(Server, HandlerDecorators):
@@ -85,6 +91,9 @@ class WhatsApp(Server, HandlerDecorators):
         | None = utils.default_flow_request_decryptor,
         flows_response_encryptor: utils.FlowResponseEncryptor
         | None = utils.default_flow_response_encryptor,
+        max_workers: int = _DEFAULT_WORKERS,
+        continue_handling: bool = True,
+        skip_duplicate_updates: bool = True,
     ) -> None:
         """
         The WhatsApp client.
@@ -148,6 +157,7 @@ class WhatsApp(Server, HandlerDecorators):
             business_private_key_password: The global private key password (if needed) to use in the ``flows_request_decryptor``
             flows_request_decryptor: The global flows requests decryptor implementation to use to decrypt Flows requests.
             flows_response_encryptor: The global flows response encryptor implementation to use to encrypt Flows responses.
+            max_workers: The maximum number of workers to use for handling incoming updates (optional, default: ``min(32,os.cpu_count()+4)``,
         """
         if not phone_id or not token:
             raise ValueError("phone_id and token must be provided.")
@@ -167,18 +177,13 @@ class WhatsApp(Server, HandlerDecorators):
         self.business_account_id = (
             str(business_account_id) if business_account_id is not None else None
         )
-        self.api = WhatsAppCloudApi(
-            phone_id=self.phone_id,
-            token=token,
-            session=session or requests.Session(),
-            base_url=base_url,
-            api_version=float(str(api_version)),
-        )
 
         self._handlers: dict[
             type[Handler] | None,
             list[Handler],
         ] = collections.defaultdict(list)
+
+        self._setup_api(session, token, base_url, float(str(api_version)))
 
         super().__init__(
             server=server,
@@ -193,6 +198,24 @@ class WhatsApp(Server, HandlerDecorators):
             business_private_key_password=business_private_key_password,
             flows_request_decryptor=flows_request_decryptor,
             flows_response_encryptor=flows_response_encryptor,
+            max_workers=max_workers,
+            continue_handling=continue_handling,
+            skip_duplicate_updates=skip_duplicate_updates,
+        )
+
+    def _setup_api(
+        self,
+        session: requests.Session | None,
+        token: str,
+        base_url: str,
+        api_version: float,
+    ) -> None:
+        self.api = WhatsAppCloudApi(
+            phone_id=self.phone_id,
+            token=token,
+            session=session or requests.Session(),
+            base_url=base_url,
+            api_version=api_version,
         )
 
     def __str__(self) -> str:

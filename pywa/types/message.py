@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import MappingProxyType
+
 """This module contains the types related to messages."""
 
 __all__ = ["Message"]
@@ -8,7 +10,7 @@ import dataclasses
 import datetime
 from typing import TYPE_CHECKING, Any, Callable, Iterable
 
-from pywa.errors import WhatsAppError
+from ..errors import WhatsAppError
 
 from .base_update import BaseUserUpdate  # noqa
 from .callback import Button, ButtonUrl, SectionList
@@ -27,7 +29,7 @@ from .others import (
 )
 
 if TYPE_CHECKING:
-    from pywa.client import WhatsApp
+    from ..client import WhatsApp
 
 
 _FIELDS_TO_OBJECTS_CONSTRUCTORS: dict[str, Callable[[dict, WhatsApp], Any]] = dict(
@@ -43,8 +45,6 @@ _FIELDS_TO_OBJECTS_CONSTRUCTORS: dict[str, Callable[[dict, WhatsApp], Any]] = di
     order=Order.from_dict,
     system=System.from_dict,
 )
-
-_MEDIA_FIELDS = {"image", "video", "sticker", "document", "audio"}
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
@@ -102,7 +102,24 @@ class Message(BaseUserUpdate):
     system: System | None = None
     error: WhatsAppError | None = None
 
+    _media_fields = {"image", "video", "sticker", "document", "audio"}
     _txt_fields = ("text", "caption")
+    _fields_to_objects_constructors = MappingProxyType(
+        dict(
+            text=lambda m, _client: m["body"],
+            image=Image.from_dict,
+            video=Video.from_dict,
+            sticker=Sticker.from_dict,
+            document=Document.from_dict,
+            audio=Audio.from_dict,
+            reaction=Reaction.from_dict,
+            location=Location.from_dict,
+            contacts=lambda m, _client: tuple(Contact.from_dict(c) for c in m),
+            order=Order.from_dict,
+            system=System.from_dict,
+        )
+    )
+    """A mapping of message types to their respective constructors."""
 
     @property
     def message_id_to_reply(self) -> str:
@@ -134,7 +151,7 @@ class Message(BaseUserUpdate):
         error = value.get("errors", msg.get("errors", (None,)))[0]
         msg_type = msg["type"]
         context = msg.get("context", {})
-        constructor = _FIELDS_TO_OBJECTS_CONSTRUCTORS.get(msg_type)
+        constructor = cls._fields_to_objects_constructors.get(msg_type)
         # noinspection PyArgumentList
         msg_content = (
             {msg_type: constructor(msg[msg_type], _client=client)}
@@ -161,7 +178,7 @@ class Message(BaseUserUpdate):
             forwarded_many_times=context.get("frequently_forwarded", False),
             reply_to_message=ReplyToMessage.from_dict(context),
             caption=msg.get(msg_type, {}).get("caption")
-            if msg_type in _MEDIA_FIELDS
+            if msg_type in cls._media_fields
             else None,
             error=WhatsAppError.from_dict(error=error) if error is not None else None,
         )
@@ -177,7 +194,7 @@ class Message(BaseUserUpdate):
         return next(
             (
                 getattr(self, media_type)
-                for media_type in _MEDIA_FIELDS
+                for media_type in self._media_fields
                 if getattr(self, media_type)
             ),
             None,
